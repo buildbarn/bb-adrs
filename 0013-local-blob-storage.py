@@ -25,29 +25,33 @@ avgBlobSize = 64*1024
 attemptBits = 6
 
 fillRates = [0.5, 0.75, 0.85, 0.9]
-print("Needed get iterations for fill rates:")
-print("groups %s" % " ".join([f"{fillRate*100:5.0f}%" for fillRate in fillRates]))
-for groupSize in range(1, 10):
-    print("%6d" % groupSize, end="")
-    for fillRate in [0.5, 0.75, 0.85, 0.9]:
-        maxGetIterations = -log2(1e17/(8*avgBlobSize))/log2(fillRate)/groupSize
-        print(" %6.0f" % (ceil(maxGetIterations * 1) / 1), end="")
+
+def print_iterations(avgBlobSize):
+    print("Needed get iterations given a fill rate, avgBlobSize = %s:" % sizeStr(avgBlobSize))
+    print("g %s" % " ".join([f"{fillRate*100:5.0f}%" for fillRate in fillRates]))
+    for groupSize in range(1, 10):
+        print("%1d" % groupSize, end="")
+        for fillRate in [0.5, 0.75, 0.85, 0.9]:
+            maxGetIterations = -log2(1e17/(8*avgBlobSize))/log2(fillRate)/groupSize
+            print(" %6.0f" % (ceil(maxGetIterations * 1) / 1), end="")
+        print()
     print()
-print()
+
+print_iterations(64*1024)
+print_iterations(64)
 
 fillRate = 0.85
-print("%s %s  %s %s %s %s %s %s %s %s %s" % (
+print("%s %s %s %s %s %s %s %s %s %s" % (
     "diskSize",
-    "groups",
+    "groupSize",
     "klmSize",
+    "h1Bits",
     "h2Bits",
     "h3Bits",
     "highLocBits",
     "lowLocBits",
-    "notEvicted/bit",
-    "getSlowPath/s",
-    "keyVerify/s",
-    "pageCache/min",
+    "slowPath",
+    "notEvicted/writtenBit",
 ))
 for lowLocationBits in [50, 45, 40]:
     for groupSize in range(4, 10):
@@ -56,17 +60,15 @@ for lowLocationBits in [50, 45, 40]:
             maxGetIterations = -log2(1e17/(8*avgBlobSize))/log2(fillRate)/groupSize
             writes = 2**highLocationBits-1
             diskSize = 2**lowLocationBits
+            groupCount = int(ceil(diskSize / avgBlobSize / groupSize / fillRate))
 
+            h1Bits = log2(groupCount)
             h23BitsFirstEightBytes = 64 // groupSize
             h23Bits = min(64, (8 * 64 - highLocationBits) // groupSize - lowLocationBits - attemptBits)
             h2Bits = min(h23BitsFirstEightBytes, h23Bits)
             if h2Bits <= 0:
                 continue
             h3Bits = h23Bits - h2Bits
-
-            avgSlotsToProcessOnPut = 1 / (1 - fillRate)
-            avgGroupsToProcessOnPut = 1 / (1 - fillRate**groupSize)
-            avgKeyVerifyOnPut = (avgSlotsToProcessOnPut - 1) / 2**h23Bits
 
             avgSlotsToProcessOnGet = 1 / (1 - fillRate) / 2
             avgGroupsToProcessOnGet = 1 / (1 - fillRate**groupSize) / 2
@@ -75,7 +77,6 @@ for lowLocationBits in [50, 45, 40]:
             avgSlowPathPerGroup = 1 - (1 - 1/2**h2Bits)**groupSize
             avgSlowPathPerGet = avgSlowPathPerGroup * avgGroupsToProcessOnGet
 
-            groupCount = int(ceil(diskSize / avgBlobSize / groupSize / fillRate))
             klmSize = groupCount * 64
             putsPerBit = 1 / (8 * avgBlobSize)
             putsPerMiB = 2**20 / avgBlobSize
@@ -86,16 +87,15 @@ for lowLocationBits in [50, 45, 40]:
             putsPerSecond = diskSize / avgBlobSize / diskWriteTime
 
             pageCacheCostPerSecond = avgKeyVerifyOnGet * getsPerPut * putsPerSecond * 4096
-            print("%8s %6d %8s %6d %6d %11d %10d %14s %13d %11d %13s" % (
+            print("%8s %9d %7s %6.1f %6d %6d %11d %10d %7.1f%% %21s" % (
                 sizeStr(diskSize),
                 groupSize,
                 sizeStr(klmSize),
+                h1Bits,
                 h2Bits,
                 h3Bits,
                 highLocationBits,
                 lowLocationBits,
+                avgSlowPathPerGet * 100,
                 "%.1e" % (avgGroupsMissedEvictionPerPut * putsPerBit) if avgGroupsMissedEvictionPerPut else "0",
-                avgSlowPathPerGet * getsPerPut * putsPerSecond,
-                avgKeyVerifyOnGet * getsPerPut * putsPerSecond,
-                sizeStr(pageCacheCostPerSecond * 60),
             ))
